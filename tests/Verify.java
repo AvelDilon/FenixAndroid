@@ -45,6 +45,7 @@ public class Verify {
         require(Trip.open(zip).frames.size()==2);
         require(zip.delete() && tmp.delete());
         System.out.println("Asynchronous log -> ZIP -> replay OK");
+        new LiveTest().run();
         for (String dir: args) {
             File root=new File(dir);
             File[] logs=root.listFiles(f->f.getName().startsWith("Fenix52-session-") && f.getName().endsWith(".zip"));

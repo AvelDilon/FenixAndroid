@@ -15,17 +15,15 @@ import java.util.concurrent.*;
 
 public final class MainActivity extends Activity {
     private static final String ACCESS="ar.fenix52.USB_PERMISSION";
-    private static final int IMPORT=1, EXPORT=2;
+    private static final int EXPORT=2;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private Profile profile;
     private Panel panel;
     private UsbManager manager;
     private UsbDevice target;
-    private TextView status, position;
-    private Button action, open, save;
-    private LinearLayout replay, bar, choices;
-    private SeekBar seek;
-    private Trip trip;
+    private TextView status;
+    private Button action, cancel, save;
+    private LinearLayout bar, choices;
     private File logs, selected;
     private Capture capture;
     private boolean foreground;
@@ -83,26 +81,12 @@ public final class MainActivity extends Activity {
         root.addView(status,panel.full(42,0));
         choices=panel.line();
         action=panel.button("",this::advance);
-        open=panel.button("",()->{
-            if(step==Step.IDLE) choose(); else if(capture!=null) stopCapture(); else idle("Подготовка отменена");
+        cancel=panel.button("",()->{
+            if(capture!=null) stopCapture(); else idle("Подготовка отменена");
         });
         choices.addView(action,new LinearLayout.LayoutParams(0,-1,1.4f));
-        choices.addView(open,panel.part(8));
+        choices.addView(cancel,panel.part(8));
         root.addView(choices,panel.full(46,0));
-        replay=panel.line();
-        position=panel.label("",13,Panel.MUTED);position.setTypeface(android.graphics.Typeface.MONOSPACE);replay.addView(position,new LinearLayout.LayoutParams(-2,-1));
-        seek=new SeekBar(this);
-        seek.setProgressTintList(ColorStateList.valueOf(Panel.GREEN));
-        seek.setThumbTintList(ColorStateList.valueOf(Panel.GREEN));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(Panel.EDGE));
-        replay.addView(seek,panel.part(8));
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar bar) {}
-            public void onStopTrackingTouch(SeekBar bar) {}
-            public void onProgressChanged(SeekBar bar,int progress,boolean user) { if(trip!=null) display(progress); }
-        });
-        replay.setVisibility(View.GONE);
-        root.addView(replay,panel.full(44,3));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1);
         lp.topMargin=panel.dp(8);root.addView(panel,lp);
         setContentView(root); compact(getResources().getConfiguration());
@@ -110,7 +94,7 @@ public final class MainActivity extends Activity {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,filter);
-        idle("Подключи KKL по USB или открой запись поездки");
+        idle("Подключи KKL по USB и подтверди положение кабеля");
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
@@ -122,7 +106,6 @@ public final class MainActivity extends Activity {
         boolean small=config.screenHeightDp<500;
         bar.setVisibility(small && save.getVisibility()!=View.VISIBLE ? View.GONE:View.VISIBLE);
         status.getLayoutParams().height=panel.dp(small?26:42);
-        replay.getLayoutParams().height=panel.dp(small?32:44);
         choices.requestLayout();
     }
 
@@ -130,9 +113,10 @@ public final class MainActivity extends Activity {
         step=next;action.setText(text);
         action.setEnabled(next==Step.IDLE || next==Step.OFF || next==Step.ON);
         action.setAlpha(action.isEnabled()?1:.6f);
-        open.setText(next==Step.IDLE?"Открыть ZIP":capture==null?"Отмена":"Стоп");
-        open.setEnabled(next!=Step.FILE && next!=Step.STOPPING);
-        save.setEnabled(next==Step.IDLE);
+        cancel.setVisibility(next==Step.IDLE || next==Step.FILE ? View.GONE:View.VISIBLE);
+        cancel.setText(capture==null?"Отмена":"Стоп");
+        cancel.setEnabled(next!=Step.FILE && next!=Step.STOPPING);
+        save.setVisibility(next==Step.IDLE && archives().length>0 ? View.VISIBLE:View.GONE);
         status.setTextColor(Panel.MUTED);status.setText(message);
     }
 
@@ -148,12 +132,7 @@ public final class MainActivity extends Activity {
         capture=null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         controls(Step.IDLE,"Кабель · положение 3",message);
-        save.setVisibility(archives().length==0?View.GONE:View.VISIBLE);
         compact(getResources().getConfiguration());
-        if(trip!=null) {
-            status.setText("Архив · "+message);
-            replay.setVisibility(View.VISIBLE);
-        }
     }
 
     private void advance() {
@@ -185,12 +164,13 @@ public final class MainActivity extends Activity {
     }
 
     private void askOff() {
-        trip=null;replay.setVisibility(View.GONE);panel.show(null);
+        panel.show(null);
         controls(Step.OFF,"Зажигание 0","Автомобиль стоит. Заглуши двигатель и выключи зажигание.");
     }
 
     private void begin() {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        UsbDevice device=target;
         capture=new Capture(new Capture.Listener() {
             public void ready() { runOnUiThread(()->{
                 if(step==Step.OPENING) controls(Step.ON,"Зажигание II","Включи зажигание II и сразу подтверди. Мотор не запускай.");
@@ -201,10 +181,10 @@ public final class MainActivity extends Activity {
             public void frame(byte[] bytes) { runOnUiThread(()->{
                 if(step!=Step.RUNNING) return;
                 panel.show(bytes);
-                status.setTextColor(Panel.GREEN);status.setText("Поток B5252S · запись");
+                status.setTextColor(Panel.GREEN);status.setText("Идёт запись · "+capture.count+" кадров");
             });}
             public void done(String text) {runOnUiThread(()->{if(!isDestroyed())idle(text);});}
-        },manager,target,logs,profile);
+        },()->new Ftdi(manager,device),logs,profile.revision,profile.sha,profile.source);
         controls(Step.OPENING,"Подключение…","Оставь зажигание выключенным на 3 секунды");
         worker.execute(capture);
     }
@@ -225,11 +205,6 @@ public final class MainActivity extends Activity {
         worker.shutdown();unregisterReceiver(receiver);super.onDestroy();
     }
 
-    private void choose() {
-        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        startActivityForResult(i,IMPORT);
-    }
-
     private void export() {
         File[] list=archives();
         if(list.length==0) return;
@@ -242,47 +217,22 @@ public final class MainActivity extends Activity {
         }).show();
     }
 
-    private void display(int index) {
-        panel.show(trip.frames.get(index));
-        long seconds=trip.times.get(index)/1000;
-        position.setText(String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60));
-    }
-
-    private void copy(InputStream src,OutputStream dst,boolean limit) throws IOException {
-        try(InputStream in=src;OutputStream out=dst) {
-            if(in==null || out==null) throw new IOException("Нет доступа к файлу");
-            byte[] buffer=new byte[32768];long total=0;
-            for(int n;(n=in.read(buffer))>0;) {
-                if(limit && (total+=n)>64L*1024*1024) throw new IOException("ZIP больше 64 МБ");
-                out.write(buffer,0,n);
-            }
-        }
-    }
-
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(result!=RESULT_OK || data==null || data.getData()==null) return;
+        if(request!=EXPORT || result!=RESULT_OK || data==null || data.getData()==null) return;
+        if(selected==null) {idle("Выбери сеанс ещё раз");return;}
         Uri uri=data.getData();
-        controls(Step.FILE,"Файл…",request==EXPORT?"Сохранение ZIP":"Разбор поездки");
+        File file=selected;
+        controls(Step.FILE,"Сохранение…","Экспорт ZIP");
         worker.execute(()->{
             try {
-                if(request==EXPORT) {
-                    copy(new FileInputStream(selected),getContentResolver().openOutputStream(uri),false);
-                    runOnUiThread(()->idle("ZIP экспортирован"));
-                } else {
-                    File file=File.createTempFile("trip",".zip",getCacheDir());
-                    try {
-                        copy(getContentResolver().openInputStream(uri),new FileOutputStream(file),true);
-                        Trip loaded=Trip.open(file);
-                        runOnUiThread(()->{
-                            if(isDestroyed()) return;
-                            trip=loaded;
-                            seek.setMax(loaded.frames.size()-1);seek.setProgress(0);
-                            display(0);idle(loaded.frames.size()+" кадров");
-                        });
-                    } finally {file.delete();}
+                try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)) {
+                    if(out==null) throw new IOException("Нет доступа к файлу");
+                    byte[] buffer=new byte[32768];
+                    for(int n;(n=in.read(buffer))>0;) out.write(buffer,0,n);
                 }
-            } catch(Exception ex) {runOnUiThread(()->idle("Ошибка файла · "+ex.getMessage()));}
+                runOnUiThread(()->idle("ZIP экспортирован"));
+            } catch(Exception ex) {runOnUiThread(()->idle("Ошибка экспорта · "+ex.getMessage()));}
         });
     }
 }

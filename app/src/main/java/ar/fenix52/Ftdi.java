@@ -3,7 +3,9 @@ package ar.fenix52;
 import android.hardware.usb.*;
 import java.io.IOException;
 
-final class Ftdi implements AutoCloseable {
+final class Ftdi implements Capture.Port {
+    private final UsbManager manager;
+    private final String deviceName;
     private final UsbDeviceConnection connection;
     private final UsbInterface port;
     private UsbEndpoint rx, tx;
@@ -16,6 +18,8 @@ final class Ftdi implements AutoCloseable {
 
     Ftdi(UsbManager manager, UsbDevice device) throws IOException {
         if (!matches(device)) throw new IOException("Нужен кабель FT232R");
+        this.manager=manager;
+        deviceName=device.getDeviceName();
         port = device.getInterface(0);
         for (int i = 0; i < port.getEndpointCount(); i++) {
             UsbEndpoint ep = port.getEndpoint(i);
@@ -51,12 +55,14 @@ final class Ftdi implements AutoCloseable {
             throw new IOException("Ошибка настройки FT232R (" + request + ")");
     }
 
-    void startStream() throws IOException {
+    public boolean attached() { return manager.getDeviceList().containsKey(deviceName); }
+
+    public void startStream() throws IOException {
         if (connection.bulkTransfer(tx, new byte[]{0x0f, 0x55}, 2, 500) != 2)
             throw new IOException("Не удалось отправить 0F 55");
     }
 
-    Stream.Packet read() throws IOException {
+    public Stream.Packet read() throws IOException {
         int n = connection.bulkTransfer(rx, buffer, buffer.length, 80);
         return n <= 0 ? null : new Stream.Packet(buffer, n, rx.getMaxPacketSize());
     }

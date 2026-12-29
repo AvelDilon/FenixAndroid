@@ -1,7 +1,5 @@
 package ar.fenix52;
 
-import android.hardware.usb.*;
-import android.os.SystemClock;
 import java.io.*;
 
 final class Capture implements Runnable {
@@ -12,27 +10,36 @@ final class Capture implements Runnable {
         void done(String result);
     }
     final Listener listener;
-    final UsbManager usb;
-    final UsbDevice device;
+    interface Port extends AutoCloseable {
+        Stream.Packet read() throws IOException;
+        void startStream() throws IOException;
+        boolean attached();
+        void close();
+    }
+    interface Adapter { Port connect() throws IOException; }
     final File folder;
-    final Profile profile;
+    final Adapter adapter;
+    final String revision, sha;
+    final byte[] profile;
+    volatile int count;
     volatile boolean stop, ignition;
     private long start;
 
-    Capture(Listener listener, UsbManager usb, UsbDevice device, File folder, Profile profile) {
-        this.listener=listener;this.usb=usb;this.device=device;this.folder=folder;this.profile=profile;
+    Capture(Listener listener, Adapter adapter, File folder, String revision, String sha, byte[] profile) {
+        this.listener=listener;this.adapter=adapter;this.folder=folder;
+        this.revision=revision;this.sha=sha;this.profile=profile;
     }
-    private long now() { return SystemClock.elapsedRealtime()-start; }
+    private long now() { return (System.nanoTime()-start)/1000000L; }
 
     public void run() {
         String result="Запись остановлена";
         SessionLog log=null;
-        start=SystemClock.elapsedRealtime();
+        start=System.nanoTime();
         try {
-            log=new SessionLog(folder,profile.revision,profile.sha,profile.source);
+            log=new SessionLog(folder,revision,sha,profile);
             log.event(now(),"MARK","pin3_ignition0_engine_off");
             while(!stop && now()<3000) Thread.sleep(25);
-            if(!stop) try(Ftdi f=new Ftdi(usb,device)) {
+            if(!stop) try(Port f=adapter.connect()) {
                 log.event(now(),"OPEN","FT232R 10400 8N1");
                 if(!stop) listen(f,log);
             }
@@ -40,7 +47,7 @@ final class Capture implements Runnable {
             result="Ошибка · "+e.getMessage();
         } finally {
             if(log!=null) {
-                try { log.event(now(),"END",result); } catch(IOException ignored) {}
+                try { log.event(now(),"END",result+" frames_shown="+count); } catch(IOException ignored) {}
                 try { log.finish(); result+=" · ZIP сохранён"; }
                 catch(Exception e) { result+=" · ZIP не создан"; }
             }
@@ -48,7 +55,7 @@ final class Capture implements Runnable {
         }
     }
 
-    private void listen(Ftdi f,SessionLog log) throws Exception {
+    private void listen(Port f,SessionLog log) throws Exception {
         Stream.Entry entry=new Stream.Entry();
         long opened=now(), on=-1, lastPacket=opened, lastDisplay=opened;
         boolean stale=false;
@@ -71,6 +78,7 @@ final class Capture implements Runnable {
                         lastDisplay=ms;
                     }
                     if(frame!=null) {
+                        count++;
                         lastDisplay=ms;
                         stale=false;
                         listener.frame(frame);
@@ -78,7 +86,7 @@ final class Capture implements Runnable {
                 }
             }
             if(stop) break;
-            if(ms-lastPacket>3500 && !usb.getDeviceList().containsKey(device.getDeviceName()))
+            if(ms-lastPacket>3500 && !f.attached())
                 throw new IOException("Кабель отключён");
             if(entry.confirmed) {
                 if(!stale && ms-lastDisplay>3000) {
