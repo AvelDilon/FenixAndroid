@@ -14,12 +14,19 @@ final class SessionLog {
     private static final String END = new String("end");
     private final BlockingQueue<String> queue=new ArrayBlockingQueue<>(8192);
     private final File raw, zip;
+    private final String entry;
+    private final String barrier=new String("flush");
+    private final Semaphore flushed=new Semaphore(0);
     private final Thread writer;
     private final String revision, sha;
     private final byte[] source;
     private volatile IOException failure;
 
     SessionLog(File logs, String revision, String sha, byte[] source) throws IOException {
+        this(logs,revision,sha,source,"live/live-10400.csv");
+    }
+    SessionLog(File logs,String revision,String sha,byte[] source,String entry) throws IOException {
+        this.entry=entry;
         this.revision=revision;this.sha=sha;this.source=source;
         if (!logs.isDirectory() && !logs.mkdirs()) throw new IOException("Не удалось создать Logs");
         String stamp=DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC).format(Instant.now());
@@ -33,16 +40,26 @@ final class SessionLog {
 
     private void write() {
         try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(raw),StandardCharsets.UTF_8))) {
-            out.write("# FENIX52 Android 0.1.1 10400 8N1 UTC="+Instant.now()+"\n");
+            out.write("# FENIX52 Android 0.2.0 "+entry+" UTC="+Instant.now()+"\n");
             out.write("# profile="+revision+" sha256="+sha+"\n");
             long flush=System.nanoTime();
             while(true) {
                 String line=queue.poll(500,TimeUnit.MILLISECONDS);
                 if(line==END) break;
+                if(line==barrier){out.flush();flushed.release();continue;}
                 if(line!=null) { out.write(line); out.newLine(); }
                 if(System.nanoTime()-flush>500000000L) { out.flush(); flush=System.nanoTime(); }
             }
         } catch(Exception e) { failure=new IOException("Ошибка записи журнала",e); }
+    }
+
+    void flush() throws IOException {
+        check();
+        try {
+            if(!queue.offer(barrier)||!flushed.tryAcquire(1,TimeUnit.SECONDS))
+                throw new IOException("Не удалось записать исходные данные");
+            check();
+        }catch(InterruptedException e){throw new IOException(e);}
     }
 
     void check() throws IOException { if(failure!=null) throw failure; }
@@ -71,7 +88,7 @@ final class SessionLog {
         File pending=new File(zip+".part");
         try(ZipOutputStream z=new ZipOutputStream(new FileOutputStream(pending));
             InputStream in=new FileInputStream(raw)) {
-            z.putNextEntry(new ZipEntry("live/live-10400.csv"));
+            z.putNextEntry(new ZipEntry(entry));
             byte[] bytes=new byte[8192];
             for(int n;(n=in.read(bytes))>0;) z.write(bytes,0,n);
             z.closeEntry();
@@ -79,8 +96,30 @@ final class SessionLog {
             z.write(source);
             z.closeEntry();
         }
+        try(ZipFile z=new ZipFile(pending)) {
+            verify(z,entry,new FileInputStream(raw));
+            verify(z,"byte-profile.json",new ByteArrayInputStream(source));
+        }
         if(!pending.renameTo(zip)) throw new IOException("Не удалось сохранить ZIP");
-        raw.delete();
+        if(!raw.delete()) throw new IOException("ZIP готов, исходный файл остался в Logs");
         return zip;
+    }
+
+    private static void verify(ZipFile zip,String name,InputStream original)throws IOException {
+        try(InputStream a=new BufferedInputStream(original)){
+            ZipEntry member=zip.getEntry(name);
+            if(member==null)throw new IOException("В архиве отсутствует "+name);
+            CRC32 crc=new CRC32();
+            try(InputStream b=new BufferedInputStream(zip.getInputStream(member))){
+                byte[] one=new byte[8192],two=new byte[8192];
+                DataInputStream input=new DataInputStream(b);
+                for(int n;(n=a.read(one))>0;){
+                    input.readFully(two,0,n);
+                    crc.update(two,0,n);
+                    for(int i=0;i<n;i++)if(one[i]!=two[i])throw new IOException("Данные ZIP отличаются");
+                }
+                if(b.read()!=-1 || crc.getValue()!=member.getCrc())throw new IOException("Ошибка проверки ZIP");
+            }
+        }
     }
 }

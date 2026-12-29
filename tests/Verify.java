@@ -43,8 +43,19 @@ public class Verify {
         }
         File zip=log.finish();
         require(Trip.open(zip).frames.size()==2);
-        require(zip.delete() && tmp.delete());
+        require(tmp.listFiles().length==1 && zip.delete() && tmp.delete());
+        File fail=java.nio.file.Files.createTempDirectory("Fenix52-save-check").toFile();
+        log=new SessionLog(fail,"test","test",new byte[]{123,125},"logs/test.csv");
+        log.event(0,"TEST","persist");log.flush();
+        File raw=fail.listFiles()[0];
+        File blocked=new File(raw.getPath().replace(".csv",".zip.part"));
+        require(blocked.mkdir());
+        try {log.finish();throw new AssertionError("Missing ZIP error");}
+        catch(IOException expected) {require(raw.exists()&&raw.length()>0);}
+        require(raw.delete()&&blocked.delete()&&fail.delete());
+        System.out.println("Success: only ZIP. Archive failure: raw file retained.");
         System.out.println("Asynchronous log -> ZIP -> replay OK");
+        Bench.run();
         new LiveTest().run();
         for (String dir: args) {
             File root=new File(dir);

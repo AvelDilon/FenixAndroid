@@ -14,7 +14,7 @@ final class Profile {
     final String revision, sha;
     final Map<String,JSONObject> fields = new LinkedHashMap<>();
     final JSONArray dtc, substitutions;
-    final JSONObject faults;
+    final JSONObject faults,catalog;
 
     private static byte[] load(AssetManager assets, String name) throws IOException {
         try (InputStream in=assets.open(name); ByteArrayOutputStream out=new ByteArrayOutputStream()) {
@@ -33,6 +33,7 @@ final class Profile {
         revision=data.getString("revision");
         dtc=data.getJSONArray("dtc");
         substitutions=data.getJSONArray("substitutions");
+        catalog=new JSONObject(new String(load(assets,"catalog.json"),StandardCharsets.UTF_8));
         faults=new JSONObject(new String(load(assets,"faults.json"),StandardCharsets.UTF_8));
         JSONArray params=data.getJSONArray("parameters");
         for(int i=0;i<params.length();i++) {

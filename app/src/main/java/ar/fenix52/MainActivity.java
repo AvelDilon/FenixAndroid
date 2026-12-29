@@ -16,17 +16,40 @@ import java.util.concurrent.*;
 public final class MainActivity extends Activity {
     private static final String ACCESS="ar.fenix52.USB_PERMISSION";
     private static final int EXPORT=2;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    final ExecutorService worker=Executors.newSingleThreadExecutor();
     private Profile profile;
     private Panel panel;
-    private UsbManager manager;
-    private UsbDevice target;
+    private MenuDrawer menu;
+    private Operations ops;
+    private TextView title;
+    void resetPage(String s){
+        target=null;step=Step.IDLE;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ops.result(s);
+    }
+    private void navigate(int i){
+        if(ops.busy||step!=Step.IDLE){
+            Toast.makeText(this,"Сначала заверши текущую операцию",Toast.LENGTH_SHORT).show();return;
+        }
+        if(i==5){if(ops.stage!=0)resetPage("");export();return;}
+        if(i==ops.section)return;
+        target=null;
+        title.setText("  "+MenuDrawer.names[i]);menu.select(i);
+        status.setVisibility(i==0?View.VISIBLE:View.GONE);
+        choices.setVisibility(i==0?View.VISIBLE:View.GONE);
+        panel.setVisibility(i==0?View.VISIBLE:View.GONE);
+        ops.setVisibility(i==0?View.GONE:View.VISIBLE);
+        ops.section=i;ops.result("");
+        if(i==0)idle("Подключи KKL по USB и подтверди положение кабеля");
+    }
+    UsbManager manager;
+    UsbDevice target;
     private TextView status;
     private Button action, cancel, save;
     private LinearLayout bar, choices;
-    private File logs, selected;
+    File logs, selected;
     private Capture capture;
-    private boolean foreground;
+    boolean foreground;
     private enum Step { IDLE, PERMISSION, OFF, OPENING, ON, RUNNING, STOPPING, FILE }
     private Step step=Step.IDLE;
 
@@ -38,7 +61,8 @@ public final class MainActivity extends Activity {
                 else idle("Нет разрешения на доступ к USB");
             } else if(UsbManager.ACTION_USB_DEVICE_DETACHED.equals(intent.getAction())
                     && !manager.getDeviceList().containsKey(target.getDeviceName())) {
-                if(capture!=null) stopCapture();
+                if(ops.busy)ops.cancel();
+                else if(capture!=null) stopCapture();
                 else idle("Кабель отключён");
             }
         }
@@ -54,7 +78,10 @@ public final class MainActivity extends Activity {
         LinearLayout root=panel.line();
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Panel.BG);
-        root.setOnApplyWindowInsetsListener((v,insets)->{
+        menu=new MenuDrawer(this,root,panel,this::navigate);
+        ops=new Operations(this,panel,profile);
+        menu.setBackgroundColor(Panel.BG);
+        menu.setOnApplyWindowInsetsListener((v,insets)->{
             int x=panel.dp(12), top,bottom,left,right;
             if(Build.VERSION.SDK_INT>=30) {
                 Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
@@ -68,13 +95,13 @@ public final class MainActivity extends Activity {
         });
         if(Build.VERSION.SDK_INT>=30) getWindow().setDecorFitsSystemWindows(false);
         bar=panel.line();
-        TextView title=panel.label("FENIX 5.2",21,Panel.TEXT);
+        Button hamburger=panel.button("☰",()->menu.toggle(!menu.visible));
+        hamburger.setTextSize(22);hamburger.setContentDescription("Меню");
+        bar.addView(hamburger,new LinearLayout.LayoutParams(panel.dp(45),-1));
+        title=panel.label("  Поток параметров двигателя",16,Panel.TEXT);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         bar.addView(title,panel.part(0));
-        bar.addView(panel.label("B5252S",14,Panel.MUTED),new LinearLayout.LayoutParams(-2,-1));
-        save=panel.button("Экспорт ZIP",this::export);
-        LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-2,-1);
-        slp.leftMargin=panel.dp(12);bar.addView(save,slp);
+        save=menu.items[5];
         root.addView(bar,panel.full(44,0));
         status=panel.label("",13,Panel.MUTED);
         status.setMaxLines(2);
@@ -89,7 +116,9 @@ public final class MainActivity extends Activity {
         root.addView(choices,panel.full(46,0));
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,0,1);
         lp.topMargin=panel.dp(8);root.addView(panel,lp);
-        setContentView(root); compact(getResources().getConfiguration());
+        ops.setVisibility(View.GONE);
+        root.addView(ops,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(menu); compact(getResources().getConfiguration());
         IntentFilter filter=new IntentFilter(ACCESS);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);
@@ -104,7 +133,7 @@ public final class MainActivity extends Activity {
 
     private void compact(Configuration config) {
         boolean small=config.screenHeightDp<500;
-        bar.setVisibility(small && save.getVisibility()!=View.VISIBLE ? View.GONE:View.VISIBLE);
+        bar.setVisibility(View.VISIBLE);
         status.getLayoutParams().height=panel.dp(small?26:42);
         choices.requestLayout();
     }
@@ -116,7 +145,7 @@ public final class MainActivity extends Activity {
         cancel.setVisibility(next==Step.IDLE || next==Step.FILE ? View.GONE:View.VISIBLE);
         cancel.setText(capture==null?"Отмена":"Стоп");
         cancel.setEnabled(next!=Step.FILE && next!=Step.STOPPING);
-        save.setVisibility(next==Step.IDLE && archives().length>0 ? View.VISIBLE:View.GONE);
+        save.setVisibility(View.VISIBLE);
         status.setTextColor(Panel.MUTED);status.setText(message);
     }
 
@@ -128,6 +157,7 @@ public final class MainActivity extends Activity {
     }
 
     private void idle(String message) {
+        if(ops.section!=0){resetPage(message);return;}
         target=null;
         capture=null;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -135,6 +165,7 @@ public final class MainActivity extends Activity {
         compact(getResources().getConfiguration());
     }
 
+    void requestPort(){ if(step==Step.IDLE&&!ops.busy)advance(); }
     private void advance() {
         try {
             if(step==Step.ON && capture!=null) {
@@ -164,6 +195,7 @@ public final class MainActivity extends Activity {
     }
 
     private void askOff() {
+        if(ops.section!=0){step=Step.IDLE;ops.granted();return;}
         panel.show(null);
         controls(Step.OFF,"Зажигание 0","Автомобиль стоит. Заглуши двигатель и выключи зажигание.");
     }
@@ -196,18 +228,21 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();foreground=true;}
     @Override protected void onStop(){
         foreground=false;
+        if(ops.busy)ops.cancel();
+        else if(ops.stage>0&&step!=Step.PERMISSION) resetPage("Подготовка отменена");
         if(capture!=null) stopCapture();
         else if(step==Step.OFF) idle("Подготовка отменена");
         super.onStop();
     }
     @Override protected void onDestroy(){
+        if(ops.busy)ops.cancel();
         if(capture!=null) capture.stop=true;
         worker.shutdown();unregisterReceiver(receiver);super.onDestroy();
     }
 
     private void export() {
         File[] list=archives();
-        if(list.length==0) return;
+        if(list.length==0){Toast.makeText(this,"Записей пока нет",Toast.LENGTH_SHORT).show();return;}
         String[] names=new String[list.length];
         for(int i=0;i<list.length;i++) names[i]=list[i].getName();
         new AlertDialog.Builder(this).setTitle("Сеансы").setItems(names,(d,index)->{
@@ -223,7 +258,7 @@ public final class MainActivity extends Activity {
         if(selected==null) {idle("Выбери сеанс ещё раз");return;}
         Uri uri=data.getData();
         File file=selected;
-        controls(Step.FILE,"Сохранение…","Экспорт ZIP");
+
         worker.execute(()->{
             try {
                 try(InputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri)) {
@@ -231,8 +266,8 @@ public final class MainActivity extends Activity {
                     byte[] buffer=new byte[32768];
                     for(int n;(n=in.read(buffer))>0;) out.write(buffer,0,n);
                 }
-                runOnUiThread(()->idle("ZIP экспортирован"));
-            } catch(Exception ex) {runOnUiThread(()->idle("Ошибка экспорта · "+ex.getMessage()));}
+                runOnUiThread(()->Toast.makeText(this,"ZIP экспортирован",Toast.LENGTH_SHORT).show());
+            } catch(Exception ex) {runOnUiThread(()->Toast.makeText(this,"Ошибка экспорта · "+ex.getMessage(),Toast.LENGTH_LONG).show());}
         });
     }
 }

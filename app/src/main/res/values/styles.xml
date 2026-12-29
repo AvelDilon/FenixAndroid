@@ -1,0 +1,11 @@
+<resources>
+    <style name="Fenix" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#eeeeee</item>
+        <item name="android:colorBackground">#0d0d0d</item>
+        <item name="android:alertDialogTheme">@style/FenixDialog</item>
+    </style>
+    <style name="FenixDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#eeeeee</item>
+        <item name="android:colorBackground">#202020</item>
+    </style>
+</resources>

@@ -3,7 +3,7 @@ package ar.fenix52;
 import android.hardware.usb.*;
 import java.io.IOException;
 
-final class Ftdi implements Capture.Port {
+final class Ftdi implements Capture.Port, Diagnostic.Port {
     private final UsbManager manager;
     private final String deviceName;
     private final UsbDeviceConnection connection;
@@ -67,8 +67,44 @@ final class Ftdi implements Capture.Port {
         return n <= 0 ? null : new Stream.Packet(buffer, n, rx.getMaxPacketSize());
     }
 
+    private boolean bitMode;
+    private final byte[] state=new byte[1];
+    public void pins() throws IOException {
+        bitMode=true;
+        command(11,0x100,1);
+        command(3,3000,0);
+        low(false);
+        android.os.SystemClock.sleep(20);
+        command(11,0x101,1);
+        low(false);
+    }
+    public boolean high() throws IOException {
+        if(connection.controlTransfer(0xc0,12,0,1,state,1,80)!=1)
+            throw new IOException("Нет ответа FT232R на чтение RX");
+        return (state[0]&2)!=0;
+    }
+    public void low(boolean on) throws IOException { send(on?0:1); }
+    public void send(int value) throws IOException {
+        if(connection.bulkTransfer(tx,new byte[]{(byte)value},1,100)!=1)
+            throw new IOException("Ошибка передачи USB");
+    }
+    public void baud(boolean echo) throws IOException {command(3,echo?0x4138:0x4120,0);}
+    public void driveBreak(boolean enabled) throws IOException {command(4,enabled?0x4008:8,1);}
+    public Stream.Packet poll() throws IOException {
+        int n=connection.bulkTransfer(rx,buffer,64,4);
+        return n<=0?null:new Stream.Packet(buffer,n,64);
+    }
+
     public void close() {
+        try {
+            if(bitMode) {
+                try {low(false);} finally {command(11,0,1);}
+            } else driveBreak(false);
+        } catch(IOException e) {
+            throw new IllegalStateException("Сброс FT232R не подтверждён", e);
+        } finally {
         try { connection.releaseInterface(port); }
         finally { connection.close(); }
+        }
     }
 }
