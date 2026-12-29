@@ -16,3 +16,29 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
+// Optional local export after a successful build. No destination on other machines.
+def localConfig = new Properties()
+def configFile = rootProject.file('local.properties')
+if (configFile.isFile()) configFile.withInputStream { localConfig.load(it) }
+def apkDir = localConfig.getProperty('fenix.apkDir')
+if (apkDir) {
+    def destination = file(apkDir)
+    def version = android.defaultConfig.versionName
+    def apkRoot = layout.buildDirectory.dir('outputs/apk')
+    ['debug','release'].each { type ->
+        tasks.matching { it.name == "assemble"+type.capitalize() }.configureEach {
+            doLast {
+                def folder = apkRoot.get().dir(type).asFile
+                def apks = folder.listFiles()?.findAll { it.name == "app-"+type+".apk" || it.name == "app-"+type+"-unsigned.apk" }
+                if (!apks) throw new GradleException("APK missing in $folder")
+                destination.mkdirs()
+                apks.each { source ->
+                    def target = new File(destination,source.name.replaceFirst('^app-', "Fenix52-"+version+"-"))
+                    java.nio.file.Files.copy(source.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    logger.lifecycle("APK: $target")
+                }
+            }
+        }
+    }
+}
