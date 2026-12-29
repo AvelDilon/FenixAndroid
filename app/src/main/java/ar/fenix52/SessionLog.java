@@ -40,7 +40,7 @@ final class SessionLog {
 
     private void write() {
         try(BufferedWriter out=new BufferedWriter(new OutputStreamWriter(new FileOutputStream(raw),StandardCharsets.UTF_8))) {
-            out.write("# FENIX52 Android 0.2.0 "+entry+" UTC="+Instant.now()+"\n");
+            out.write("# FENIX52 Android 0.2.1 "+entry+" UTC="+Instant.now()+"\n");
             out.write("# profile="+revision+" sha256="+sha+"\n");
             long flush=System.nanoTime();
             while(true) {

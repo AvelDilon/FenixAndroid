@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- FT232R (0403:6001), decimal IDs used by the Android USB resolver. -->
+    <usb-device vendor-id="1027" product-id="24577"/>
+</resources>

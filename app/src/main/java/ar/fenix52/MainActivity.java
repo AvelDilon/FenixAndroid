@@ -40,7 +40,7 @@ public final class MainActivity extends Activity {
         panel.setVisibility(i==0?View.VISIBLE:View.GONE);
         ops.setVisibility(i==0?View.GONE:View.VISIBLE);
         ops.section=i;ops.result("");
-        if(i==0)idle("Подключи KKL по USB и подтверди положение кабеля");
+        if(i==0)idle("Проверь подключение KKL и подтверди положение кабеля");
     }
     UsbManager manager;
     UsbDevice target;
@@ -123,7 +123,7 @@ public final class MainActivity extends Activity {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         if(Build.VERSION.SDK_INT>=33) registerReceiver(receiver,filter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(receiver,filter);
-        idle("Подключи KKL по USB и подтверди положение кабеля");
+        idle("Проверь подключение KKL и подтверди положение кабеля");
     }
 
     @Override public void onConfigurationChanged(Configuration config) {
